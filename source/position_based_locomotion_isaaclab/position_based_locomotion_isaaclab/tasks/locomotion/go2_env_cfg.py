@@ -176,7 +176,11 @@ class Go2FlatEnvCfg(DirectRLEnvCfg):
     observation_space += 12 # joint velocities
     observation_space += 12 # last actions
 
-    use_clock_signal = True
+    # Periodic gait: a clock signal in the observation and the phase-based rewards impose the gait (contact timing
+    # and foot sequence). Aperiodic: no clock, the gait emerges from feet_air_time, feet_swing_trajectory_aperiodic
+    # and, for the crawl, feet_min_stance_contacts. The foot sequence is then left to the policy.
+    use_periodic_gait = False
+    use_clock_signal = use_periodic_gait
     if(use_clock_signal):
         observation_space += 8 # clock signal for periodic gait (sin and cos of the phase of each leg)
 
@@ -393,6 +397,10 @@ class Go2FlatEnvCfg(DirectRLEnvCfg):
                            'FL_thigh_joint', 'FR_thigh_joint', 'RL_thigh_joint', 'RR_thigh_joint',  
                            'FL_calf_joint', 'FR_calf_joint', 'RL_calf_joint', 'RR_calf_joint']
 
+    # Sign of each joint type after the left-right reflection (agents/rsl_rl_symmetry.py), from the MJCF kinematics:
+    # the hip axes are along +x on both sides, so the hips change sign
+    symmetry_joint_signs = {"hip": -1.0, "thigh": 1.0, "calf": 1.0}
+
     # Desired tracking variables
     desired_base_height = 0.30
     desired_feet_height = 0.05
@@ -415,7 +423,7 @@ class Go2FlatEnvCfg(DirectRLEnvCfg):
     # AME-2 goal-reaching reward parameters.
     goal_position_tracking_window_s = 4.0
     goal_heading_tracking_window_s = 2.0
-    goal_moving_velocity_range = (0.2, 0.4)
+    goal_moving_velocity_range = (0.1, 0.3)
     goal_velocity_alignment_cosine = 0.5
 
     visualize_goal = True
@@ -468,19 +476,21 @@ class Go2FlatEnvCfg(DirectRLEnvCfg):
 
 
     # Feet reward scale
-    feet_air_time_reward_scale = 0.25
+    # Desired contact and air times follow desired_duty_factor / desired_step_freq
+    feet_air_time_reward_scale = 1.0
     feet_air_time_variance_reward_scale = -1.0  * 0.0
 
     feet_height_clearance_aperiodic_reward_scale = 0.25 * 0.0  
     feet_height_clearance_periodic_reward_scale = 0.25 * 0.0
     
     feet_height_clearance_mujoco_aperiodic_reward_scale = 0.25 * 0.0
-    feet_swing_trajectory_aperiodic_reward_scale = 0.5 * 0.0
+    feet_swing_trajectory_aperiodic_reward_scale = 0.0 if use_periodic_gait else 0.5
 
     feet_height_clearance_mujoco_periodic_reward_scale = 0.25 * 0.0
-    feet_swing_trajectory_periodic_reward_scale = 0.5
+    # Rewards the swing height only where the phase says swing, so it imposes the gait as well: periodic gait only
+    feet_swing_trajectory_periodic_reward_scale = 0.5 if use_periodic_gait else 0.0
     
-    feet_slide_reward_scale = -0.25 * 0.0
+    feet_slide_reward_scale = -0.25 
 
     feet_landing_vel_reward_scale = -0.1
     feet_landing_height = 0.02 # foot height above terrain below which the downward velocity is penalized
@@ -498,18 +508,27 @@ class Go2FlatEnvCfg(DirectRLEnvCfg):
     visualize_edge_map = False
     visualize_feet_edge_swing_zone = False # transparent red cylinders where a swing foot is penalized by feet_edge_swing
 
-
     feet_vertical_surface_contacts_reward_scale = -2.5
 
+    desired_gait = "crawl"
+    if(desired_gait == "trot"):
+        # Desired step freq and duty factor (if periodic gait contact suggestion is used)
+        desired_step_freq = 1.4
+        desired_duty_factor = 0.65
+        desired_phase_offset = [0.0, 0.5, 0.5, 0.0] #FL, FR, RL, RR
+    else:
+        desired_step_freq = 1.0
+        desired_duty_factor = 0.75
+        desired_phase_offset = [0.5, 1.0, 0.75, 1.25] #FL, FR, RL, RR
 
-    # Contact suggestion reward scale
-    periodic_contact_suggestion_reward_scale =  1.0
-    # Desired step freq and duty factor (if periodic gait contact suggestion is used)
-    desired_step_freq = 1.4
-    desired_duty_factor = 0.65
-    desired_phase_offset = [0.0, 0.5, 0.5, 0.0] #FL, FR, RL, RR
-
+    # Contact suggestion reward scale (the periodic one follows the phase of the clock: periodic gait only)
+    periodic_contact_suggestion_reward_scale = 1.0 if use_periodic_gait else 0.0
     stance_contact_suggestion_reward_scale = 2.0
+
+    # A crawl keeps at least 3 feet on the ground: every foot in the air beyond the first is penalized.
+    # Without the clock this is what turns the emergent gait into a crawl. No support polygon term: in a dynamic
+    # crawl the CoM may leave the support triangle.
+    feet_min_stance_contacts_reward_scale = -2.0 if desired_gait == "crawl" else 0.0
 
 
 

@@ -9,7 +9,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 robot = "go2"
 scene = "scene_random_boxes"  # scene_flat, scene_random_boxes
 
-locomotion_policy_folder = PROJECT_ROOT / "tested_policies" / robot /"symm"
+locomotion_policy_folder = PROJECT_ROOT / "tested_policies" / robot /"2026-12-01_11-29-03"
 locomotion_policy_folder_path = str(locomotion_policy_folder)
 
 Kp_walking = 20.0

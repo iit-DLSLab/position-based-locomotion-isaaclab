@@ -213,6 +213,7 @@ class LocomotionEnv(DirectRLEnv):
 
                 "periodic_contact_suggestion",
                 "stance_contact_suggestion",
+                "feet_min_stance_contacts",
             ]
         }
         # Get specific body indices
@@ -508,6 +509,7 @@ class LocomotionEnv(DirectRLEnv):
         feet_edge_swing = custom_rewards.feet_edge_swing(self)
         periodic_contact_suggestion = custom_rewards.periodic_contact_suggestion(self)
         stance_contact_suggestion = custom_rewards.stance_contact_suggestion(self)
+        feet_min_stance_contacts = custom_rewards.feet_min_stance_contacts(self)
         feet_height_clearance_mujoco_aperiodic = custom_rewards.feet_height_clearance_mujoco_aperiodic(self)
         feet_height_clearance_mujoco_periodic = custom_rewards.feet_height_clearance_mujoco_periodic(self)
         feet_swing_trajectory_periodic = custom_rewards.feet_swing_trajectory_periodic(self)
@@ -557,6 +559,7 @@ class LocomotionEnv(DirectRLEnv):
 
             "periodic_contact_suggestion": periodic_contact_suggestion * self.cfg.periodic_contact_suggestion_reward_scale * self.step_dt,
             "stance_contact_suggestion": stance_contact_suggestion * self.cfg.stance_contact_suggestion_reward_scale * self.step_dt,
+            "feet_min_stance_contacts": feet_min_stance_contacts * self.cfg.feet_min_stance_contacts_reward_scale * self.step_dt,
             
         }
         reward = torch.sum(torch.stack(list(rewards.values())), dim=0)

@@ -330,8 +330,11 @@ def joints_energy_l1(self) -> torch.Tensor:
 
 
 def feet_air_time(self) -> torch.Tensor:
-    desired_contact_time = 0.47
-    desired_air_time = 0.25
+    # Derived from the (possibly per-env, velocity-ramped) step frequency and duty factor:
+    # contact_time = duty_factor / step_freq, air_time = (1 - duty_factor) / step_freq.
+    step_period = 1.0 / self._step_freq
+    desired_contact_time = self._duty_factor * step_period
+    desired_air_time = (1.0 - self._duty_factor) * step_period
 
     current_air_time = self._contact_sensor.data.current_air_time[
         :, self._feet_contact_sensor_ids
@@ -350,8 +353,8 @@ def feet_air_time(self) -> torch.Tensor:
 
     desired_time = torch.where(
         in_contact,
-        torch.full_like(current_time, desired_contact_time),
-        torch.full_like(current_time, desired_air_time),
+        desired_contact_time.expand_as(current_time),
+        desired_air_time.expand_as(current_time),
     )
 
     # From 0 to 1 until reach the target
@@ -361,10 +364,25 @@ def feet_air_time(self) -> torch.Tensor:
     )
 
     # After reaching the target, apply a penalty for exceeding the desired time
-    excess_penalty = torch.clamp(
+    #excess_penalty = torch.clamp(
+    #    (current_time - desired_time) / desired_time,
+    #    min=0.0,
+    #)
+
+    # Normalized excess time: 0 at target, 1 at twice the target time
+    excess_ratio = torch.clamp(
         (current_time - desired_time) / desired_time,
         min=0.0,
     )
+
+    # Increasingly steep penalty
+    alpha = 1.0  # penalty magnitude
+    beta = 2.0   # steepness
+
+    excess_penalty = alpha * torch.expm1(
+        torch.clamp(beta * excess_ratio, max=20.0)
+    )
+
 
     feet_reward_per_leg = bounded_reward - excess_penalty
 
@@ -838,3 +856,14 @@ def stance_contact_suggestion(self) -> torch.Tensor:
     should_move = _should_move(self)
     stance_contact_suggestion = torch.sum(contacts_foot, dim=1) * ~should_move / 4.0
     return stance_contact_suggestion
+
+
+def feet_min_stance_contacts(self) -> torch.Tensor:
+    """Number of feet in the air beyond the first: a crawl always keeps at least 3 feet on the ground.
+    A trot step costs 1, a flight phase up to 3. A penalty and not a reward, so standing on 4 feet earns nothing."""
+    contacts_foot = (
+        self._contact_sensor.data.net_forces_w_history[:, :, self._feet_contact_sensor_ids, :].norm(dim=-1).max(dim=1)[0]
+        > 1.0
+    )
+    num_feet_in_air = 4 - torch.sum(contacts_foot, dim=1)
+    return torch.clamp(num_feet_in_air - 1, min=0).float()
