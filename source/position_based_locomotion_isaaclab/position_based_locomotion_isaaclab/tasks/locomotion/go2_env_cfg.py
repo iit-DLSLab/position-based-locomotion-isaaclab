@@ -436,7 +436,7 @@ class CurriculumCfg:
     use_contact_curriculum = True
     contact_curriculum_iterations = 2000
 
-    terrain_curriculum = "none" # "none" | "goal" | "sgs"
+    terrain_curriculum = "sgs" # "none" | "goal" | "sgs"
 
     # goal: with this probability an episode replays a random level between curriculum_start_level and the reached
     # one (see custom_curriculums.update_terrain_levels_with_replay)
@@ -662,7 +662,7 @@ class Go2RoughBlindEnvCfg(Go2FlatEnvCfg):
                 proportion=0.1, noise_range=(0.02, 0.06), noise_step=0.02, border_width=0.25
             ),
             "boxes": terrain_gen.MeshRandomGridTerrainCfg(
-                proportion=0.2, grid_width=1.5, grid_height_range=(0.05, 0.40), platform_width=2.0,
+                proportion=0.2, grid_width=1.5, grid_height_range=(0.05, 0.30), platform_width=2.0,
                 flat_patch_sampling={
                     "box_spawn": FlatPatchSamplingCfg(
                         num_patches=128,

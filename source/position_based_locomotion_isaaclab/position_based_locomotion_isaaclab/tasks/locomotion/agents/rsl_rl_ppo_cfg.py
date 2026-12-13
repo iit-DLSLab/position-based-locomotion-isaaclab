@@ -63,7 +63,7 @@ class FlatPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 @configclass
 class RoughPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
-    max_iterations = 8000
+    max_iterations = 15000
     save_interval = 50
     experiment_name = "rough_direct"
     obs_groups = {"actor": ["policy"], "critic": ["critic"]}  # rsl_rl 5.4 port
