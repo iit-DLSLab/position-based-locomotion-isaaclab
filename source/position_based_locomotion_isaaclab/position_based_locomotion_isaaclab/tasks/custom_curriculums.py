@@ -6,11 +6,11 @@ import torch
 
 
 def contact_curriculum_active(env) -> bool:
-    """Whether the contact curriculum is still in its first phase, see cfg.contact_curriculum_iterations."""
-    if not env.cfg.use_contact_curriculum:
+    """Whether the contact curriculum is still in its first phase, see cfg.curriculum_cfg.contact_curriculum_iterations."""
+    if not env.cfg.curriculum_cfg.use_contact_curriculum:
         return False
     num_episode_from_start = env.common_step_counter / 24. #self.max_episode_length #HACK this should be taken from rsl rl
-    return num_episode_from_start < env.cfg.contact_curriculum_iterations
+    return num_episode_from_start < env.cfg.curriculum_cfg.contact_curriculum_iterations
 
 
 def update_terrain_levels_with_replay(

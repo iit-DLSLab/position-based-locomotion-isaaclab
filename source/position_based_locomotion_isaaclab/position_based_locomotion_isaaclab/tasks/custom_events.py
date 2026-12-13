@@ -241,14 +241,19 @@ def _randomize_box_spawn(self, env_ids: torch.Tensor, root_state: torch.Tensor) 
 def _sample_random_goals(self, env_ids: torch.Tensor) -> None:
     """Sample one world-frame goal per episode around the spawn position."""
     num_goals = len(env_ids)
-    distance = torch.empty(num_goals, device=self.device).uniform_(*self.cfg.goal_distance_range)
-    bearing = torch.empty(num_goals, device=self.device).uniform_(*self.cfg.goal_bearing_range)
+    distance = torch.empty(num_goals, device=self.device).uniform_(*self.cfg.commands_cfg.goal_distance_range)
+    if getattr(self, "_sgs", None) is not None:
+        # Success-Guided Sampling: the goal direction (world-frame bearing) is drawn within the direction bin of the
+        # configuration of the episode
+        bearing = self._sgs.direction_yaw(self._sgs.env_config_ids[env_ids])
+    else:
+        bearing = torch.empty(num_goals, device=self.device).uniform_(*self.cfg.commands_cfg.goal_bearing_range)
 
     # A random fraction of the episodes starts at the goal with a random heading to track,
     # so the policy learns to rotate in place (the joystick command at deploy time).
     # Drawn per reset, not per env index, which would tie them to the first terrain columns.
-    near_goal = torch.rand(num_goals, device=self.device) < self.cfg.near_goal_episode_probability
-    distance[near_goal] = torch.empty_like(distance[near_goal]).uniform_(0.0, self.cfg.goal_radius)
+    near_goal = torch.rand(num_goals, device=self.device) < self.cfg.commands_cfg.near_goal_episode_probability
+    distance[near_goal] = torch.empty_like(distance[near_goal]).uniform_(0.0, self.cfg.commands_cfg.goal_radius)
     self._near_goal_episodes[env_ids] = near_goal
     self._goal_heading_locked[env_ids] = near_goal
     # Only kept by near-goal episodes: the others follow the bearing to the goal.
@@ -266,7 +271,15 @@ def _snap_goals_to_box_centers(self, env_ids: torch.Tensor) -> None:
     env_ids = env_ids[self._box_terrain_columns[self._terrain.terrain_types[env_ids]]]
     centers_w = self._terrain.env_origins[env_ids, None, :2] + self._box_cell_centers
     distances = torch.linalg.vector_norm(centers_w - self._robot.data.root_pos_w[env_ids, None, :2], dim=2)
-    in_range = (distances >= self.cfg.goal_distance_range[0]) & (distances <= self.cfg.goal_distance_range[1])
+    in_range = (distances >= self.cfg.commands_cfg.goal_distance_range[0]) & (distances <= self.cfg.commands_cfg.goal_distance_range[1])
+
+    # With SGS prefer the centers within the goal direction bin of the episode, otherwise any center in range
+    if getattr(self, "_sgs", None) is not None:
+        lower, upper = self._sgs.direction_bins(self._sgs.env_config_ids[env_ids])
+        delta = centers_w - self._robot.data.root_pos_w[env_ids, None, :2]
+        center_bearing = torch.atan2(delta[..., 1], delta[..., 0])
+        in_bin = in_range & (center_bearing >= lower.unsqueeze(1)) & (center_bearing < upper.unsqueeze(1))
+        in_range = torch.where(in_bin.any(dim=1, keepdim=True), in_bin, in_range)
 
     # Random center among those in range; keep the sampled goal if none is.
     choice = torch.argmax(torch.rand_like(distances) * in_range, dim=1)
@@ -288,8 +301,8 @@ def _update_goal_commands(self) -> None:
     # Lock the heading once inside the goal radius (near-goal episodes start locked on
     # their random heading) and unlock only beyond goal_heading_radius. Small drifts or
     # overshoots then neither flip the target nor replace it with atan2 noise.
-    self._goal_heading_locked[:] = (self._goal_heading_locked | (goal_distance <= self.cfg.goal_radius)) & (
-        goal_distance <= self.cfg.goal_heading_radius
+    self._goal_heading_locked[:] = (self._goal_heading_locked | (goal_distance <= self.cfg.commands_cfg.goal_radius)) & (
+        goal_distance <= self.cfg.commands_cfg.goal_heading_radius
     )
     bearing_w = torch.atan2(goal_delta_w[:, 1], goal_delta_w[:, 0])
     self._goal_headings_w[:] = torch.where(self._goal_heading_locked, self._goal_headings_w, bearing_w)
@@ -305,7 +318,7 @@ def _update_goal_commands(self) -> None:
         ),
         dim=1,
     )
-    command_scale = torch.clamp(self.cfg.goal_command_distance_clip / goal_distance.clamp_min(1.0e-6), max=1.0)
+    command_scale = torch.clamp(self.cfg.commands_cfg.goal_command_distance_clip / goal_distance.clamp_min(1.0e-6), max=1.0)
 
     self._commands[:] = torch.cat(
         (

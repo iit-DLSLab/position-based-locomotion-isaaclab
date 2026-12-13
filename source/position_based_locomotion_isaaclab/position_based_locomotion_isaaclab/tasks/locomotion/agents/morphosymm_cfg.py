@@ -58,18 +58,18 @@ def build_morphologycal_symmetries_cfg(env_cfg, base_cfg=None):
     # reflection-odd (as a yaw rate), its cosine is reflection-even
     step += ["des_base_lin_vel_xy", "des_base_ang_vel_yaw", "invariant_scalar"]
     step += ["joints_pos", "joints_vel", "joints_pos"]  # joint positions, joint velocities, last actions
-    if env_cfg.use_clock_signal:
+    if env_cfg.observations_cfg.use_clock_signal:
         step += ["clock_data", "clock_data"]  # sin and cos of the phase of each foot
 
     # Actor: proprioceptive history + perceptive height map (vision)
-    actor = step * env_cfg.history_length
+    actor = step * env_cfg.observations_cfg.history_length
     if getattr(env_cfg, "perceptive_height_scanner", None) is not None:
         actor += [heightmap(env_cfg.perceptive_height_scanner)]
 
     # Critic: the actor observations + the unclipped goal command + the privileged ones
     # (custom_observations._get_privileged_observation_asymmetric)
     critic = list(actor)
-    if env_cfg.use_asymmetric_ppo:
+    if env_cfg.observations_cfg.use_asymmetric_ppo:
         # unclipped goal x/y, sine and cosine of the heading error, remaining time of the episode
         critic += ["des_base_lin_vel_xy", "des_base_ang_vel_yaw", "invariant_scalar", "invariant_scalar"]
         critic += ["clock_data"] * 6  # P and D gains (hip, thigh, calf of each foot)

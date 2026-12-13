@@ -92,10 +92,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, _md.version("rsl-rl-lib"))
     env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else env_cfg.scene.num_envs
     # start directly from the final phase of the contact curriculum, not from the training one
-    if hasattr(env_cfg, "use_contact_curriculum"):
-        env_cfg.use_contact_curriculum = False
-    if hasattr(env_cfg, "visualize_goal"):
-        env_cfg.visualize_goal = True
+    env_cfg.curriculum_cfg.use_contact_curriculum = False
+    env_cfg.commands_cfg.visualize_goal = True
 
     # set the environment seed
     # note: certain randomizations occur in the environment initialization so we set the seed here

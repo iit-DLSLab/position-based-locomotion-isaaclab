@@ -96,8 +96,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         env_cfg, agent_cfg.morphologycal_symmetries_cfg
     )
     # start directly from the final phase of the contact curriculum, not from the training one
-    if hasattr(env_cfg, "use_contact_curriculum"):
-        env_cfg.use_contact_curriculum = False
+    env_cfg.curriculum_cfg.use_contact_curriculum = False
 
     # set the environment seed
     # note: certain randomizations occur in the environment initialization so we set the seed here
