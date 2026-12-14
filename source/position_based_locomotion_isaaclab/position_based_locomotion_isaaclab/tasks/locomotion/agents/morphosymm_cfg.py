@@ -77,6 +77,8 @@ def build_morphologycal_symmetries_cfg(env_cfg, base_cfg=None):
         critic += ["invariant_scalar"] * 2  # height error, terrain pitch
         critic += ["clock_data"] * 4  # contacts, air time, contact time, foot height error
         critic += [heightmap(env_cfg.pose_height_scanner)]
+        if getattr(env_cfg, "edge_height_scanner", None) is not None:
+            critic += ["clock_data"]  # distance of each foot from the closest edge
 
     cfg = copy.deepcopy(base_cfg) if base_cfg is not None else MorphologycalSymmetriesCfg()
     cfg.obs_space_names_actor = actor

@@ -103,6 +103,8 @@ def privileged(env):
     terms += [invariant(2)]  # height error, terrain pitch
     terms += [per_foot()] * 4  # contacts, air time, contact time, foot height error
     terms += [height_map(env.cfg.pose_height_scanner)]
+    if hasattr(env, "_edge_height_scanner"):
+        terms += [per_foot()]  # distance of each foot from the closest terrain edge
     return terms
 
 

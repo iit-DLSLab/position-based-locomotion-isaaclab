@@ -51,7 +51,7 @@ from position_based_locomotion_isaaclab.tasks.supervised_learning_networks impor
 class LocomotionEnv(DirectRLEnv):
 
     def __init__(self, cfg, render_mode: str | None = None, **kwargs):
-        self._edge_map_visualizer = None
+        self._feet_edge_stance_visualizer = None
         self._feet_edge_swing_visualizer = None
         self._goal_visualizer = None
         self._height_map_visualizer = None
@@ -110,6 +110,10 @@ class LocomotionEnv(DirectRLEnv):
         
         # Desired Hip Offset
         self._desired_hip_offset = torch.tensor([-self.cfg.rewards_cfg.desired_hip_offset, self.cfg.rewards_cfg.desired_hip_offset, -self.cfg.rewards_cfg.desired_hip_offset, self.cfg.rewards_cfg.desired_hip_offset], device=self.device)
+        # Feet-to-hip offset error (x, y) summed over the current stance of each foot and its number of steps, for
+        # feet_to_hip_distance_l2 (evaluated at liftoff)
+        self._feet_to_hip_stance_error_sum = torch.zeros(self.num_envs, 4, 2, device=self.device)
+        self._feet_to_hip_stance_steps = torch.zeros(self.num_envs, 4, device=self.device)
         
         # Periodic gait
         self._step_freq = torch.tensor(self.cfg.rewards_cfg.desired_step_freq, device=self.device)
@@ -196,6 +200,7 @@ class LocomotionEnv(DirectRLEnv):
                 "goal_position_tracking",
                 "goal_heading_tracking",
                 "moving_to_goal",
+                "base_speed_excess_l2",
 
                 "undesired_contacts",
                 "action_rate_l2",
@@ -257,7 +262,7 @@ class LocomotionEnv(DirectRLEnv):
             self._nominal_actuator_damping[joint_type] = actuator.damping.clone()
 
         if (
-            getattr(self.cfg.rewards_cfg, "visualize_edge_map", False)
+            getattr(self.cfg.rewards_cfg, "visualize_feet_edge_stance_zone", False)
             or getattr(self.cfg.rewards_cfg, "visualize_feet_edge_swing_zone", False)
             or getattr(self.cfg.commands_cfg, "visualize_goal", False)
             or getattr(self.cfg, "visualize_perceptive_height_with_noise", False)
@@ -304,7 +309,8 @@ class LocomotionEnv(DirectRLEnv):
         # Add the perceptive scanner only for vision-based locomotion.
         if getattr(cfg, "perceptive_height_scanner", None) is not None:
             scene.perceptive_height_scanner = cfg.perceptive_height_scanner
-        # The edge scanner is only used by the feet edge reward (never observed), so it is available for blind locomotion as well
+        # The edge scanner is used by the feet edge rewards and by the privileged observations of the critic (never by
+        # the actor), so it is available for blind locomotion as well
         if getattr(cfg, "edge_height_scanner", None) is not None:
             scene.edge_height_scanner = cfg.edge_height_scanner
 
@@ -498,6 +504,7 @@ class LocomotionEnv(DirectRLEnv):
         goal_position_tracking = custom_rewards.goal_position_tracking(self)
         goal_heading_tracking = custom_rewards.goal_heading_tracking(self)
         moving_to_goal = custom_rewards.moving_to_goal(self)
+        base_speed_excess_l2 = custom_rewards.base_speed_excess_l2(self)
 
         undesired_contacts = custom_rewards.undesired_contacts(self)
         action_rate_l2 = custom_rewards.action_rate_l2(self)
@@ -538,6 +545,7 @@ class LocomotionEnv(DirectRLEnv):
             "goal_position_tracking": goal_position_tracking * self.cfg.rewards_cfg.goal_position_tracking_reward_scale * self.step_dt,
             "goal_heading_tracking": goal_heading_tracking * self.cfg.rewards_cfg.goal_heading_tracking_reward_scale * self.step_dt,
             "moving_to_goal": moving_to_goal * self.cfg.rewards_cfg.moving_to_goal_reward_scale * self.step_dt,
+            "base_speed_excess_l2": base_speed_excess_l2 * self.cfg.rewards_cfg.base_speed_excess_reward_scale * self.step_dt,
 
             "undesired_contacts": undesired_contacts * self.cfg.rewards_cfg.undersired_contact_reward_scale * self.step_dt,
             "action_rate_l2": action_rate_l2 * self.cfg.rewards_cfg.action_rate_reward_scale * self.step_dt,
@@ -667,6 +675,8 @@ class LocomotionEnv(DirectRLEnv):
         # Reset swing peak
         self._swing_peak[env_ids] = torch.tensor([0.0, 0.0, 0.0, 0.0], device=self.device)
         self._swing_peak_periodic[env_ids] = torch.tensor([0.0, 0.0, 0.0, 0.0], device=self.device)
+        self._feet_to_hip_stance_error_sum[env_ids] = 0.0
+        self._feet_to_hip_stance_steps[env_ids] = 0.0
         
         # Reset contact periodic
         self._phase_signal[env_ids] = self._phase_offset[env_ids].clone()# + self.step_dt * self._step_freq * torch.rand(env_ids.shape[0], 1, device=self.device)*10.

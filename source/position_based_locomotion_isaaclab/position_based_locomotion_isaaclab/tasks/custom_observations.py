@@ -199,7 +199,11 @@ def _get_privileged_observation_asymmetric(self):
     # Foot height tracking error (per foot, relative to local terrain height)
     feet_terrain_height = custom_rewards._get_feet_terrain_heights(self)
     foot_error = torch.abs(
-        self.cfg.rewards_cfg.desired_feet_height + feet_terrain_height - self._robot.data.body_pos_w[:, self._feet_ids_robot, 2]
+        self.cfg.rewards_cfg.desired_feet_height
+        + feet_terrain_height
+        # The foot body is the center of the foot sphere: the target is for the foot bottom, foot_radius below it
+        + self.cfg.rewards_cfg.foot_radius
+        - self._robot.data.body_pos_w[:, self._feet_ids_robot, 2]
     )
 
     # Pose height scanner data
@@ -224,6 +228,18 @@ def _get_privileged_observation_asymmetric(self):
                         height_data,
                         )
                     , dim=-1)
+
+    # Horizontal distance of each foot from the closest terrain edge, from the fine edge height grid used by
+    # feet_edge_stance (the policy only sees the coarser perceptive height map). Clipped to
+    # privileged_feet_edge_distance_max, which is also the value of the feet outside the grid or without an edge nearby
+    if custom_rewards._has_edge_map(self):
+        max_distance = getattr(self.cfg, "privileged_feet_edge_distance_max", 0.3)
+        feet_xy, feet_inside_scan = custom_rewards._get_feet_xy_edge_scanner(self)
+        feet_edge_distance = custom_rewards._get_edge_distance(self, feet_xy)
+        feet_edge_distance = torch.where(feet_inside_scan, feet_edge_distance, torch.full_like(feet_edge_distance, max_distance))
+        feet_edge_distance = torch.clamp(feet_edge_distance, max=max_distance)
+        obs_privileged = torch.cat((obs_privileged, feet_edge_distance), dim=-1)
+
     return obs_privileged
 
 

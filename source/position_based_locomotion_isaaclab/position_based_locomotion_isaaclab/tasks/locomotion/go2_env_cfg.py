@@ -165,7 +165,7 @@ class CommandsCfg:
     """Position-goal command of the policy: one goal per episode, the desired heading follows the line connecting
     the current base position to the goal."""
 
-    goal_distance_range = (1.0, 3.0)
+    goal_distance_range = (1.0, 2.2)
     goal_bearing_range = (-3.141592653589793, 3.141592653589793)
     goal_command_distance_clip = 2.0
     goal_radius = 0.2
@@ -176,6 +176,9 @@ class CommandsCfg:
     # Fraction of episodes that start at the goal with a random heading to track,
     # i.e. rotation in place as commanded by the joystick at deploy time.
     near_goal_episode_probability = 0.12
+    # Fraction of the near-goal episodes whose desired heading is the initial yaw of the base, so the goal is already
+    # reached at the start and the robot only has to stand still (the others rotate in place)
+    near_goal_stand_fraction = 0.5
 
     visualize_goal = True
     goal_visualization_radius = 0.12
@@ -212,9 +215,9 @@ class RewardsCfg:
 
     # Periodic gait: a clock signal in the observation and the phase-based rewards impose the gait (contact timing
     # and foot sequence). Aperiodic: no clock, the gait emerges from feet_air_time, feet_swing_trajectory_aperiodic
-    # and, for the crawl, feet_min_stance_contacts. The foot sequence is then left to the policy.
+    # and feet_min_stance_contacts. The foot sequence is then left to the policy.
     # Also sets the clock signal of the observations (observations_cfg.use_clock_signal)
-    use_periodic_gait = False
+    use_periodic_gait = True
 
     # Gait: step frequency, duty factor and phase offset of each leg for the periodic rewards. Also used by the clock
     # signal of the observations and read by the deploy
@@ -232,7 +235,11 @@ class RewardsCfg:
     # AME-2 goal-reaching reward parameters.
     goal_position_tracking_window_s = 4.0
     goal_heading_tracking_window_s = 2.0
-    goal_moving_velocity_range = (0.1, 0.2)
+    # Width of the 1 / (1 + (error / std)^2) kernels (AME-2: 2 m and 1 rad, too flat near the goal, see
+    # goal_position_tracking and goal_heading_tracking)
+    goal_position_kernel_std = 0.25
+    goal_heading_kernel_std = 0.25
+    goal_moving_velocity_range = (0.2, 0.4)
     goal_velocity_alignment_cosine = 0.5
 
 
@@ -240,6 +247,9 @@ class RewardsCfg:
     goal_position_tracking_reward_scale = 20.0
     goal_heading_tracking_reward_scale = 10.0
     moving_to_goal_reward_scale = 2.0
+    # Squared excess of the horizontal base speed over goal_moving_velocity_range[1], in every phase of the episode
+    # (also inside the goal radius and in the final window), so the robot never runs to the goal
+    base_speed_excess_reward_scale = -50.0
 
 
     # Tracking reward scale
@@ -247,7 +257,7 @@ class RewardsCfg:
     z_vel_reward_scale = -2.0
     ang_vel_reward_scale = -0.25
     orientation_reward_scale = -10.0
-    height_reward_scale = 1.0
+    height_reward_scale = 2.0
 
 
     # Joint reward scale
@@ -274,28 +284,28 @@ class RewardsCfg:
     feet_height_clearance_periodic_reward_scale = 0.25 * 0.0
 
     feet_height_clearance_mujoco_aperiodic_reward_scale = 0.25 * 0.0
-    feet_swing_trajectory_aperiodic_reward_scale = 0.0 if use_periodic_gait else 0.5
+    feet_swing_trajectory_aperiodic_reward_scale = 0.0 if use_periodic_gait else 0.25
 
     feet_height_clearance_mujoco_periodic_reward_scale = 0.25 * 0.0
     # Rewards the swing height only where the phase says swing, so it imposes the gait as well: periodic gait only
-    feet_swing_trajectory_periodic_reward_scale = 0.5 if use_periodic_gait else 0.0
+    feet_swing_trajectory_periodic_reward_scale = 0.25 if use_periodic_gait else 0.0
 
     feet_slide_reward_scale = -0.25
 
     feet_landing_vel_reward_scale = -0.1
     feet_landing_height = 0.02 # foot height above terrain below which the downward velocity is penalized
 
-    feet_to_hip_distance_reward_scale = 3.0
+    feet_to_hip_distance_reward_scale = -3.0
     # This is used in loocmotion_env.py for the above reward
     desired_hip_offset = 0.095
 
-    feet_edge_stance_reward_scale = 0.0
-    feet_edge_swing_reward_scale = -1.0
+    feet_edge_stance_reward_scale = -0.0
+    feet_edge_swing_reward_scale = -0.0
     feet_edge_swing_margin = 0.04 # desired horizontal distance of the swing foot from a riser face [m]
     feet_edge_swing_height_margin = 0.01 # the foot bottom has to be this much below the riser top to be penalized, and this much above its base to count as touching it [m]
-    feet_edge_height_threshold = 0.05 # minimum height difference between two neighboring cells of the edge height map to mark an edge (riser) between them [m]
-    feet_edge_radius_px = 0
-    visualize_edge_map = False
+    feet_edge_height_threshold = 0.05 # height jump between two neighboring points of the edge height grid that counts as an edge, shared by feet_edge_stance, feet_edge_swing and feet_vertical_surface_contacts [m]
+    feet_edge_stance_margin = 0.04 # desired horizontal distance of the stance foot sphere from an edge (step lip or riser base) [m]
+    visualize_feet_edge_stance_zone = False # black dots on the edge height grid where a stance foot is penalized by feet_edge_stance, white elsewhere (for play with a few envs)
     visualize_feet_edge_swing_zone = False # transparent red cylinders where a swing foot is penalized by feet_edge_swing
 
     feet_vertical_surface_contacts_reward_scale = -2.5
@@ -304,10 +314,15 @@ class RewardsCfg:
     periodic_contact_suggestion_reward_scale = 1.0 if use_periodic_gait else 0.0
     stance_contact_suggestion_reward_scale = 2.0
 
-    # A crawl keeps at least 3 feet on the ground: every foot in the air beyond the first is penalized.
-    # Without the clock this is what turns the emergent gait into a crawl. No support polygon term: in a dynamic
-    # crawl the CoM may leave the support triangle.
-    feet_min_stance_contacts_reward_scale = -2.0 if desired_gait == "crawl" else 0.0
+    # Maximum number of feet in the air at the same time: every foot beyond it is penalized. A crawl keeps at least
+    # 3 feet on the ground (1 in the air), a trot at least the stance diagonal (2 in the air), so no flight phase.
+    # Without the clock this is what shapes the emergent gait. No support polygon term: in a dynamic crawl the CoM
+    # may leave the support triangle.
+    max_feet_in_air = 1 if desired_gait == "crawl" else 2
+    feet_min_stance_contacts_reward_scale = -0.0
+    # [s] air time before a foot counts as lifted: ignores the swing hand-over overlaps of a crawl. None for a trot,
+    # where it would leave a short flight phase free
+    feet_min_stance_contacts_grace = 0.05 if desired_gait == "crawl" else 0.0
 
 
 @configclass
@@ -430,10 +445,12 @@ class CurriculumCfg:
       and one down when it ends far from it, with a random replay of the easier levels
     - "sgs": same layout, the tile and the direction of the goal of each episode are drawn by Success-Guided Sampling"""
 
-    # Contact curriculum, in learning iterations. Before it ends, trunk and hip contacts terminate the episode and the
-    # undesired contacts reward penalizes trunk, hips, calf, thigh and head. Afterwards contacts do not terminate the episode and
-    # only the head is penalized. Without the curriculum (play, dataset collection) the env starts from the final phase.
-    use_contact_curriculum = True
+    # The undesired contacts reward always penalizes trunk, hips, thighs and calves (the head is part of the trunk body).
+    # Contact curriculum, in learning iterations. Before it ends, trunk and hip contacts terminate the episode.
+    # Afterwards contacts do not terminate the episode, and the head contacts against the terrain (shape-level
+    # head_contact_sensor) are penalized as well. Without the curriculum contacts never terminate the episode and the
+    # head is not penalized separately.
+    use_contact_curriculum = False
     contact_curriculum_iterations = 2000
 
     terrain_curriculum = "sgs" # "none" | "goal" | "sgs"
@@ -628,6 +645,8 @@ class Go2FlatEnvCfg(DirectRLEnvCfg):
             height_map_x_points = int(round(pattern_cfg.size[0] / pattern_cfg.resolution)) + 1
             height_map_y_points = int(round(pattern_cfg.size[1] / pattern_cfg.resolution)) + 1
             obs.state_space += height_map_x_points * height_map_y_points
+            if getattr(self, "edge_height_scanner", None) is not None:
+                obs.state_space += 4 # feet distance from the closest edge (only with the edge height scanner)
         else:
             obs.state_space = 0
 
@@ -706,12 +725,14 @@ class Go2RoughBlindEnvCfg(Go2FlatEnvCfg):
         )
 
 
-    # we add a height scanner for the feet edge reward (only used in the rewards, so also for blind locomotion)
+    # we add a height scanner for the feet edge rewards (only used in the rewards, so also for blind locomotion)
+    # The critic always gets the distance of each foot from the closest edge of the edge height grid (privileged, see
+    # custom_observations._get_privileged_observation_asymmetric)
     edge_height_scanner = RayCasterCfg(
         prim_path="/World/envs/env_.*/Robot/Geometry/base",
         offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 2.0)),
         ray_alignment='yaw',
-        pattern_cfg=patterns.GridPatternCfg(resolution=0.05, size=[0.8, 0.8]),
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.05, size=[1.2, 1.2]),
         debug_vis=False,
         mesh_prim_paths=["/World/ground"],
         global_world_only=True,
@@ -733,7 +754,8 @@ class Go2RoughVisionEnvCfg(Go2RoughBlindEnvCfg):
             self.observations_cfg.state_space += height_map_x_points * height_map_y_points # the critic also gets the actor obs
             self.state_space = self.observations_cfg.state_space
 
-        self.rewards_cfg.feet_edge_stance_reward_scale = -1.0
+        self.rewards_cfg.feet_edge_stance_reward_scale = -0.0
+        self.rewards_cfg.feet_edge_swing_reward_scale = -0.0
 
     # green dots on the terrain hit by the perceptive height scanner, red dots on the height map seen by the policy
     # (with the observation noise)

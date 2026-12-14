@@ -257,7 +257,13 @@ def _sample_random_goals(self, env_ids: torch.Tensor) -> None:
     self._near_goal_episodes[env_ids] = near_goal
     self._goal_heading_locked[env_ids] = near_goal
     # Only kept by near-goal episodes: the others follow the bearing to the goal.
-    self._goal_headings_w[env_ids] = torch.empty(num_goals, device=self.device).uniform_(-torch.pi, torch.pi)
+    goal_headings = torch.empty(num_goals, device=self.device).uniform_(-torch.pi, torch.pi)
+    # A fraction of the near-goal episodes keeps the initial yaw of the base: the goal is already reached, so the
+    # robot only has to stand still
+    stand = near_goal & (torch.rand(num_goals, device=self.device) < self.cfg.commands_cfg.near_goal_stand_fraction)
+    _, _, base_yaw_w = math_utils.euler_xyz_from_quat(self._robot.data.root_quat_w.torch[env_ids])
+    goal_headings = torch.where(stand, base_yaw_w, goal_headings)
+    self._goal_headings_w[env_ids] = goal_headings
 
     offset_w = torch.stack((distance * torch.cos(bearing), distance * torch.sin(bearing)), dim=1)
     self._goal_positions_w[env_ids] = self._robot.data.root_pos_w[env_ids, :2] + offset_w
